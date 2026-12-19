@@ -1,0 +1,51 @@
+name: Yingzao Android
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', 'timeline/**', '*.gradle', '.github/workflows/android.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Test timeline and compile Android
+        run: gradle --no-daemon --console=plain :timeline:test :app:assembleDebug :app:lintDebug
+      - name: Check test count, offline permissions and APK signature
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          suite=ET.parse('timeline/build/test-results/test/TEST-studio.yingzao.TimelineTest.xml').getroot()
+          assert int(suite.get('tests'))>=4 and all(int(suite.get(k))==0 for k in ('errors','failures','skipped'))
+          print('Verified tests:',suite.attrib)
+          PY
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          cp app/build/outputs/apk/debug/app-debug.apk Yingzao-debug.apk
+          "$tools/apksigner" verify --verbose Yingzao-debug.apk
+          "$tools/aapt" dump permissions Yingzao-debug.apk > permissions.txt
+          if grep -F 'android.permission.INTERNET' permissions.txt; then exit 1; fi
+          sha256sum Yingzao-debug.apk | tee SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Yingzao-debug
+          if-no-files-found: error
+          path: |
+            Yingzao-debug.apk
+            SHA256SUMS
+            permissions.txt
+            timeline/build/test-results/test/*.xml
+            app/build/reports/lint-results-debug.html
